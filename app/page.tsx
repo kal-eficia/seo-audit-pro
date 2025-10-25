@@ -1,165 +1,198 @@
 "use client";
 
 import { useState } from "react";
-import jsPDF from "jspdf";
+import ReactMarkdown from "react-markdown";
+import html2pdf from "html2pdf.js";
 
-interface AuditReport {
-  report: string;
+// Types
+type ViewState = "hero" | "loading" | "results";
+
+interface AuditRequest {
+  url: string;
+  goal?: string;
+  keyword?: string;
 }
 
-export default function Home() {
-  const [url, setUrl] = useState<string>("");
-  const [goal, setGoal] = useState<string>("");
-  const [keyword, setKeyword] = useState<string>("");
-  const [report, setReport] = useState<AuditReport | null>(null);
+export default function Page() {
+  const [viewState, setViewState] = useState<ViewState>("hero");
+  const [auditData, setAuditData] = useState<AuditRequest | null>(null);
+  const [report, setReport] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const runAudit = async (): Promise<void> => {
+  // ---------------------------
+  // AUDIT HANDLER (API ROUTE)
+  // ---------------------------
+  const handleAudit = async (data: AuditRequest) => {
+    setAuditData(data);
+    setViewState("loading");
+    setError(null);
     setLoading(true);
-    setReport(null);
 
     try {
       const res = await fetch("/api/run-audit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url, goal, keyword }),
+        body: JSON.stringify(data),
       });
 
-      if (!res.ok) throw new Error("API response not OK");
+      if (!res.ok) throw new Error("Audit request failed");
+      const result = await res.json();
 
-      const data = await res.json();
-      setReport(data);
-    } catch (err) {
-      console.error("Audit failed:", err);
-      setReport({ report: "Error: Unable to complete audit. Please try again." });
+      if (!result?.report) throw new Error("No report generated");
+
+      setReport(result.report);
+      setViewState("results");
+    } catch (err: any) {
+      console.error(err);
+      setError(err.message || "Something went wrong");
+      setViewState("hero");
     } finally {
       setLoading(false);
     }
   };
 
-  // 🔹 Clean up Markdown & emoji artifacts
-  const clean = (text: string): string =>
-    text
-      .replace(/\*\*\*/g, "")
-      .replace(/\*\*/g, "")
-      .replace(/#+/g, "")
-      .replace(/[🚨💡⚠️]/g, "")
-      .replace(/\s{2,}/g, " ")
-      .trim();
-
-  // 🔹 PDF Generation
-  const downloadPDF = (): void => {
-    if (!report?.report) return;
-
-    const doc = new jsPDF();
-    let y = 20;
-
-    doc.setFont("Helvetica", "bold");
-    doc.setFontSize(16);
-    doc.text(`SEO Audit Report for ${url}`, 20, y);
-    y += 15;
-
-    // Helper for adding sections
-    const writeSection = (title: string, text: string, startY: number): number => {
-      let localY = startY + 10;
-      doc.setFont("Helvetica", "bold");
-      doc.setFontSize(13);
-      doc.text(title, 20, localY);
-      localY += 8;
-
-      doc.setFont("Helvetica", "normal");
-      doc.setFontSize(11);
-      const lines = doc.splitTextToSize(clean(text), 170);
-      doc.text(lines, 20, localY);
-
-      return localY + lines.length * 6;
-    };
-
-    // Split and extract sections safely
-    const sections = [
-      { name: "Critical Issues — Fix Immediately", key: "critical" },
-      { name: "Important Optimisations — Fix Soon", key: "important" },
-      { name: "Recommended Enhancements — Nice to Have", key: "recommended" },
-    ];
-
-    const reportText = report.report;
-    sections.forEach((section) => {
-      const content =
-        reportText
-          .split(/(###|---|\*\*\*)/gi)
-          .find((p: string) => p.toLowerCase().includes(section.key)) || 
-        "No findings in this category.";
-      y = writeSection(section.name, content, y);
-      if (y > 270) {
-        doc.addPage();
-        y = 20;
-      }
-    });
-
-    doc.save(`SEO_Audit_${url.replace(/https?:\/\//, "").replace(/\//g, "_")}.pdf`);
+  const handleNewAudit = () => {
+    setViewState("hero");
+    setAuditData(null);
+    setReport("");
   };
 
-  return (
-    <main className="min-h-screen bg-[#F8FAFC] flex flex-col items-center justify-start p-8 transition-all duration-300 ease-in-out">
-      <h1 className="text-xl font-semibold text-[#0A1B2A] text-center mb-2">
-        Audit your website. Fix what matters. Rank faster.
-      </h1>
-      <p className="text-[#334155] mb-8 text-center">
-        Professional-grade SEO insights in no time — powered by{" "}
-        <span className="font-semibold text-[#0ABAB5]">eficiatech</span>.
-      </p>
+  // ---------------------------
+  // PDF EXPORT
+  // ---------------------------
+  const downloadPDF = () => {
+    const element = document.getElementById("report-section");
+    if (!element) return;
 
-      <div className="max-w-md w-full mx-auto space-y-4">
-        <input
-          type="text"
-          placeholder="https://example.com"
-          className="w-full border border-gray-300 p-3 rounded"
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-        />
-        <select
-          className="w-full border border-gray-300 p-3 rounded"
-          value={goal}
-          onChange={(e) => setGoal(e.target.value)}
-        >
-          <option value="">Select your main goal</option>
-          <option value="traffic">Traffic Growth</option>
-          <option value="speed">Site Speed Improvement</option>
-          <option value="migration">Migration Prep</option>
-        </select>
-        <input
-          type="text"
-          placeholder="Target Keyword (optional)"
-          className="w-full border border-gray-300 p-3 rounded"
-          value={keyword}
-          onChange={(e) => setKeyword(e.target.value)}
-        />
-        <button
-          onClick={runAudit}
-          disabled={loading}
-          className="bg-[#0ABAB5] text-white px-6 py-3 rounded w-full font-semibold hover:bg-[#089d9a] transition duration-200 ease-in-out"
-        >
-          {loading ? "Running Audit..." : "Run My Free Audit"}
-        </button>
-      </div>
+    const options = {
+      margin: 10,
+      filename: `SEO_Audit_${auditData?.url?.replace(/https?:\/\//, "")}.pdf`,
+      image: { type: "jpeg", quality: 0.98 },
+      html2canvas: { scale: 2 },
+      jsPDF: { unit: "pt", format: "a4", orientation: "portrait" },
+    };
 
-      {report && (
-        <div className="mt-10 text-left max-w-3xl mx-auto w-full transition-all duration-500 ease-in-out">
-          <h2 className="text-lg font-bold mb-4 text-[#0A1B2A]">
-            ✅ SEO Audit Report for {url}
-          </h2>
-          <button
-            onClick={downloadPDF}
-            className="bg-[#0A1B2A] text-white px-4 py-2 rounded mb-4 flex items-center hover:bg-[#0ABAB5] transition-colors"
+    html2pdf().set(options).from(element).save();
+  };
+
+  // ---------------------------
+  // LAYOUTS
+  // ---------------------------
+
+  // Hero view
+  if (viewState === "hero") {
+    return (
+      <main className="min-h-screen bg-gradient-to-b from-[#0A1B2A] to-[#0ABAB5] flex items-center justify-center px-4 py-12">
+        <div className="max-w-lg w-full bg-white rounded-2xl shadow-lg p-8 text-center">
+          <h1 className="text-3xl font-bold text-[#0A1B2A] mb-4">
+            SEO Audit Pro
+          </h1>
+          <p className="text-[#334155] mb-6">
+            Professional-grade SEO insights in no time — powered by{" "}
+            <span className="font-semibold text-[#0ABAB5]">eficiatech</span>.
+          </p>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const form = e.target as HTMLFormElement;
+              const url = (form.elements.namedItem("url") as HTMLInputElement)
+                .value;
+              const goal = (form.elements.namedItem("goal") as HTMLSelectElement)
+                .value;
+              const keyword = (
+                form.elements.namedItem("keyword") as HTMLInputElement
+              ).value;
+              handleAudit({ url, goal, keyword });
+            }}
+            className="space-y-4 text-left"
           >
-            <span className="mr-2">📄</span> Download PDF
-          </button>
-          <div className="bg-white p-6 rounded-lg border border-gray-200 text-sm leading-relaxed shadow-md text-[#0A1B2A] whitespace-pre-line">
-            {clean(report.report)}
+            <input
+              type="text"
+              name="url"
+              placeholder="https://example.com"
+              required
+              className="w-full border border-gray-300 p-3 rounded text-gray-800 placeholder-gray-500 focus:border-[#0ABAB5] focus:ring-[#0ABAB5] outline-none"
+            />
+            <select
+              name="goal"
+              className="w-full border border-gray-300 p-3 rounded text-gray-800 placeholder-gray-500 focus:border-[#0ABAB5] focus:ring-[#0ABAB5]"
+            >
+              <option value="">Select your main goal</option>
+              <option value="traffic">Traffic Growth</option>
+              <option value="speed">Site Speed Improvement</option>
+              <option value="migration">Migration Prep</option>
+            </select>
+            <input
+              type="text"
+              name="keyword"
+              placeholder="Target Keyword (optional)"
+              className="w-full border border-gray-300 p-3 rounded text-gray-800 placeholder-gray-500 focus:border-[#0ABAB5] focus:ring-[#0ABAB5]"
+            />
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full bg-[#0ABAB5] text-white py-3 rounded font-semibold hover:bg-[#089d9a] transition-all duration-200 ease-in-out transform hover:scale-[1.02]"
+            >
+              {loading ? "Running Audit..." : "Run My Free Audit"}
+            </button>
+          </form>
+          {error && (
+            <p className="text-red-500 text-sm mt-3">Error: {error}</p>
+          )}
+        </div>
+      </main>
+    );
+  }
+
+  // Loading view
+  if (viewState === "loading") {
+    return (
+      <main className="min-h-screen bg-gradient-to-b from-[#0A1B2A] to-[#0ABAB5] flex flex-col items-center justify-center text-white text-lg">
+        <div className="animate-pulse text-center">
+          <p className="mb-2">⚙️ Running audit...</p>
+          <p className="text-sm text-gray-200">
+            This may take a few seconds ⏳
+          </p>
+        </div>
+      </main>
+    );
+  }
+
+  // Results view
+  if (viewState === "results") {
+    return (
+      <main className="min-h-screen bg-gradient-to-b from-[#0A1B2A] to-[#0ABAB5] flex flex-col items-center px-4 py-12 text-[#0A1B2A]">
+        <div
+          id="report-section"
+          className="bg-white rounded-2xl shadow-lg p-8 max-w-3xl w-full"
+        >
+          <h2 className="text-2xl font-bold mb-4 text-[#0A1B2A]">
+            ✅ SEO Audit Report for {auditData?.url}
+          </h2>
+          <div className="flex flex-wrap gap-3 mb-6">
+            <button
+              onClick={downloadPDF}
+              className="bg-[#0A1B2A] text-white px-5 py-2 rounded font-medium hover:bg-[#0ABAB5] transition-all duration-200 ease-in-out"
+            >
+              📄 Download PDF
+            </button>
+            <button
+              onClick={handleNewAudit}
+              className="bg-gray-200 text-[#0A1B2A] px-5 py-2 rounded font-medium hover:bg-gray-300 transition-all duration-200 ease-in-out"
+            >
+              🔁 New Audit
+            </button>
+          </div>
+
+          <div className="prose prose-slate max-w-none text-[#0A1B2A] whitespace-pre-line leading-relaxed">
+            <ReactMarkdown>{report}</ReactMarkdown>
           </div>
         </div>
-      )}
-    </main>
-  );
-}
+      </main>
+    );
+  }
 
+  return null;
+}
